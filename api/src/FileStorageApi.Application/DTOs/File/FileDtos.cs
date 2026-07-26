@@ -10,6 +10,6 @@ public record RenameFileRequest(string Path, string Name, int Version);
 
 public record RewriteFileRequest(string Path, int Version);
 
-public record RewriteFileResponse(string UploadUrl);
+public record RewriteFileResponse(string UploadUrl, string BlobName);
 
 public record DeleteFilesRequest(List<string> Paths);

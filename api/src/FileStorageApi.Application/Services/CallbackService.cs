@@ -58,24 +58,55 @@ public class CallbackService
             return;
         }
 
-        // 3. Upsert FileItem metadata
-        var fileItem = new FileItem
+        // 3. Look up existing file by BlobName or (Path, DisplayName) to handle in-place updates vs inserts
+        FileItem? existing = null;
+        if (!string.IsNullOrWhiteSpace(blobName))
         {
-            Id = Guid.CreateVersion7(),
-            ContainerId = container.Id,
-            OwnerId = container.UserId,
-            ParentDirectoryId = parentDir.Id,
-            Path = parentDir.Path,
-            DisplayName = displayName,
-            BlobName = blobName,
-            SizeBytes = sizeBytes,
-            ContentType = string.IsNullOrWhiteSpace(contentType) ? "application/octet-stream" : contentType,
-            Version = 1,
-            CreatedAt = DateTime.UtcNow,
-            UpdatedAt = DateTime.UtcNow
-        };
+            existing = await _fileRepository.GetByBlobNameAsync(container.Id, blobName);
+        }
 
-        await _fileRepository.UpsertByBlobNameAsync(fileItem);
+        if (existing == null && !string.IsNullOrWhiteSpace(displayName))
+        {
+            existing = await _fileRepository.GetByPathAndNameAsync(container.Id, parentDir.Path, displayName);
+        }
+
+        if (existing != null)
+        {
+            existing.SizeBytes = sizeBytes;
+            if (!string.IsNullOrWhiteSpace(contentType))
+            {
+                existing.ContentType = contentType;
+            }
+            if (!string.IsNullOrWhiteSpace(blobName))
+            {
+                existing.BlobName = blobName;
+            }
+            existing.UpdatedAt = DateTime.UtcNow;
+            existing.Version += 1;
+
+            await _fileRepository.UpdateAsync(existing);
+        }
+        else
+        {
+            var fileItem = new FileItem
+            {
+                Id = Guid.CreateVersion7(),
+                ContainerId = container.Id,
+                OwnerId = container.UserId,
+                ParentDirectoryId = parentDir.Id,
+                Path = parentDir.Path,
+                DisplayName = displayName,
+                BlobName = blobName,
+                SizeBytes = sizeBytes,
+                ContentType = string.IsNullOrWhiteSpace(contentType) ? "application/octet-stream" : contentType,
+                Version = 1,
+                CreatedAt = DateTime.UtcNow,
+                UpdatedAt = DateTime.UtcNow
+            };
+
+            await _fileRepository.CreateAsync(fileItem);
+        }
+
         await _unitOfWork.SaveChangesAsync();
 
         // 4. Invalidate parent directory cache

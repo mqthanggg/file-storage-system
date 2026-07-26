@@ -46,7 +46,8 @@
 
       <!-- Action Toolbar -->
       <div class="action-bar">
-        <input type="file" id="file-input" style="display:none" onchange="handleFileSelect(event)">
+        <input type="file" id="file-input" style="display:none" multiple onchange="handleFileSelect(event)">
+        <input type="file" id="update-file-input" style="display:none" onchange="handleFileUpdate(event)">
         <button class="btn btn-primary" onclick="document.getElementById('file-input').click()">Upload File</button>
         <button class="btn btn-success" onclick="showNewFolderDialog()">New Folder</button>
         <button class="btn btn-danger" onclick="deleteSelected()">Delete Selected</button>

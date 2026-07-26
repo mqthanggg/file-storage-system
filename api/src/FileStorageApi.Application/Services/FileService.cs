@@ -46,6 +46,13 @@ public class FileService
         var fullFileName = _extensionService.EnsureExtension(request.FileName, request.ContentType);
         var ext = _extensionService.GetExtension(fullFileName) ?? ".bin";
 
+        // Duplicate check in same directory
+        var existing = await _fileRepository.GetByPathAndNameAsync(container.Id, parentDir.Path, fullFileName);
+        if (existing != null)
+        {
+            throw new ConflictException($"A file named '{fullFileName}' already exists in path '{parentDir.Path}'.");
+        }
+
         var blobId = Guid.CreateVersion7().ToString();
         var blobName = string.IsNullOrEmpty(parentDir.BlobPrefix)
             ? $"{blobId}{ext}"
@@ -111,6 +118,12 @@ public class FileService
                 throw new ConflictException($"File '{oldDisplayName}' was modified by another request. Expected version {request.Version}, actual {file.Version}.");
             }
 
+            var duplicate = await _fileRepository.GetByPathAndNameAsync(container.Id, parentPath, request.Name);
+            if (duplicate != null && duplicate.Id != file.Id)
+            {
+                throw new ConflictException($"A file named '{request.Name}' already exists in path '{parentPath}'.");
+            }
+
             file.DisplayName = request.Name;
             file.Version += 1;
             file.UpdatedAt = DateTime.UtcNow;
@@ -164,7 +177,7 @@ public class FileService
 
             await _cacheService.InvalidateDirectoryAsync(container.Id, parentDir.Id);
 
-            return new RewriteFileResponse(uploadUrl);
+            return new RewriteFileResponse(uploadUrl, file.BlobName);
         }
         catch
         {

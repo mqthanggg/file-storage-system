@@ -54,6 +54,10 @@ public class FileItemConfiguration : IEntityTypeConfiguration<FileItem>
         builder.HasIndex(f => new { f.ContainerId, f.ParentDirectoryId, f.BlobName })
             .IsUnique();
 
+        // Unique index on (ContainerId, Path, DisplayName)
+        builder.HasIndex(f => new { f.ContainerId, f.Path, f.DisplayName })
+            .IsUnique();
+
         // Index on Path for hierarchy queries
         builder.HasIndex(f => new { f.ContainerId, f.Path });
 

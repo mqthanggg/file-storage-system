@@ -167,6 +167,7 @@ function renderFileList(children) {
                 ? `<button class="btn btn-sm btn-secondary" onclick="renameItem('directory','${item.path}','${item.name}',${item.version})">Rename</button>
          <button class="btn btn-sm btn-danger" onclick="deleteDirectory('${item.path}')">Delete</button>`
                 : `<button class="btn btn-sm btn-primary" onclick="downloadFile('${currentPath}','${item.name}')">Download</button>
+         <button class="btn btn-sm btn-info" onclick="triggerUpdateFile('${fullPath}',${item.version})">Update Content</button>
          <button class="btn btn-sm btn-secondary" onclick="renameItem('file','${fullPath}','${item.name}',${item.version})">Rename</button>`;
 
         tbody.innerHTML += `<tr>
@@ -223,9 +224,11 @@ function formatSize(bytes) {
 }
 
 async function handleFileSelect(event) {
-    const file = event.target.files[0];
-    if (!file) return;
-    await uploadFile(file);
+    const files = Array.from(event.target.files);
+    if (!files || files.length === 0) return;
+    for (const file of files) {
+        await uploadFile(file);
+    }
     event.target.value = ""; // Reset input
 }
 
@@ -489,4 +492,94 @@ async function deleteSelected() {
 function toggleAll(selectAllCheckbox) {
     const checkboxes = document.querySelectorAll(".file-select-cb");
     checkboxes.forEach((cb) => (cb.checked = selectAllCheckbox.checked));
+}
+
+let pendingUpdatePath = null;
+let pendingUpdateVersion = null;
+
+function triggerUpdateFile(path, version) {
+    pendingUpdatePath = path;
+    pendingUpdateVersion = version;
+    const fileInput = document.getElementById("update-file-input");
+    if (fileInput) {
+        fileInput.value = "";
+        fileInput.click();
+    }
+}
+
+async function handleFileUpdate(event) {
+    const file = event.target.files[0];
+    if (!file || !pendingUpdatePath) return;
+
+    clearError();
+    try {
+        // 1. Request rewrite upload URL from API
+        const res = await fetch(`${API_BASE}/v1/api/file`, {
+            method: "PUT",
+            headers: {
+                ...authHeaders(),
+                "Content-Type": "application/json",
+            },
+            body: JSON.stringify({
+                path: pendingUpdatePath,
+                isRewriting: true,
+                version: pendingUpdateVersion,
+            }),
+        });
+
+        const data = await res.json();
+        if (!res.ok) {
+            throw new Error(
+                data.message || data.error || "Failed to get rewrite upload URL.",
+            );
+        }
+
+        // 2. Direct upload content to Azurite via SAS URL
+        const uploadRes = await fetch(data.uploadUrl, {
+            method: "PUT",
+            headers: {
+                "x-ms-blob-type": "BlockBlob",
+                "Content-Type": file.type || "application/octet-stream",
+            },
+            body: file,
+        });
+
+        if (!uploadRes.ok) {
+            throw new Error(
+                `Failed to upload blob content to storage (Status ${uploadRes.status}).`,
+            );
+        }
+
+        // 3. Notify API of completed upload
+        const fileName = pendingUpdatePath.split("/").pop();
+        const notifyRes = await fetch(`${API_BASE}/v1/api/files/notify-created`, {
+            method: "POST",
+            headers: {
+                ...authHeaders(),
+                "Content-Type": "application/json",
+            },
+            body: JSON.stringify({
+                blobName: data.blobName || "",
+                fileName: fileName,
+                sizeBytes: file.size || 0,
+                contentType: file.type || "application/octet-stream",
+            }),
+        });
+
+        if (!notifyRes.ok) {
+            const notifyData = await notifyRes.json();
+            throw new Error(
+                notifyData.message ||
+                    notifyData.error ||
+                    "Failed to update file record.",
+            );
+        }
+
+        loadDirectory(currentPath);
+    } catch (err) {
+        showError(err.message);
+    } finally {
+        pendingUpdatePath = null;
+        pendingUpdateVersion = null;
+    }
 }

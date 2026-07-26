@@ -91,6 +91,11 @@ header h1 {
 .btn-sm {
   padding: 4px 8px;
   font-size: 0.8rem;
+  margin-right: 6px;
+}
+
+.btn-sm:last-child {
+  margin-right: 0;
 }
 
 .toolbar {
