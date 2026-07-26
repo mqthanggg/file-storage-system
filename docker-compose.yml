@@ -28,21 +28,6 @@ services:
     networks:
       - filestorage-net
 
-  event-grid:
-    image: pmcilreavy/azureeventgridsimulator:latest
-    container_name: eventgrid
-    ports:
-      - "60101:60101"
-    volumes:
-      - ./event-grid/certs:/certs:ro
-      - ./event-grid/config:/config:ro
-    environment:
-      - ASPNETCORE_Kestrel__Certificates__Default__Path=/certs/eventgrid.pfx
-      - ASPNETCORE_Kestrel__Certificates__Default__Password=password123
-      - AEGS_ConfigFile=/config/appsettings.json
-    networks:
-      - filestorage-net
-
   api:
     build:
       context: ./api
