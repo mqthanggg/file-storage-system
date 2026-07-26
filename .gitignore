@@ -1,0 +1,11 @@
+.agents/
+**/bin/
+**/obj/
+.vs/
+.vscode/
+.idea/
+*.user
+*.suo
+.env
+pgdata/
+event-grid/certs/

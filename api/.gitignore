@@ -1,0 +1,15 @@
+# Build & Publish Outputs
+**/bin/
+**/obj/
+bin/
+obj/
+
+# Environment & User Settings
+.env
+*.env
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
+.vs/
+.vscode/

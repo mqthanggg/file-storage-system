@@ -1,0 +1,8 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/FileStorageApi.API/FileStorageApi.API.csproj" />
+    <Project Path="src/FileStorageApi.Application/FileStorageApi.Application.csproj" />
+    <Project Path="src/FileStorageApi.Domain/FileStorageApi.Domain.csproj" />
+    <Project Path="src/FileStorageApi.Infrastructure/FileStorageApi.Infrastructure.csproj" />
+  </Folder>
+</Solution>

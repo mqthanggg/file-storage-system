@@ -1,0 +1,68 @@
+networks:
+  filestorage-net:
+    driver: bridge
+
+services:
+  postgres:
+    image: postgres:18-alpine
+    ports: ["5432:5432"]
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: filestorage
+    volumes:
+      - pgdata:/var/lib/postgresql/MAJOR/docker
+    networks:
+      - filestorage-net
+
+  azurite:
+    image: mcr.microsoft.com/azure-storage/azurite:latest
+    ports: ["10000:10000", "10001:10001", "10002:10002"]
+    entrypoint: ["sh", "-c", "azurite --skipApiVersionCheck --blobHost 0.0.0.0 --loose"]
+    networks:
+      - filestorage-net
+
+  redis:
+    image: redis:8-alpine
+    ports: ["6379:6379"]
+    networks:
+      - filestorage-net
+
+  event-grid:
+    image: pmcilreavy/azureeventgridsimulator:latest
+    container_name: eventgrid
+    ports:
+      - "60101:60101"
+    volumes:
+      - ./event-grid/certs:/certs:ro
+      - ./event-grid/config:/config:ro
+    environment:
+      - ASPNETCORE_Kestrel__Certificates__Default__Path=/certs/eventgrid.pfx
+      - ASPNETCORE_Kestrel__Certificates__Default__Password=password123
+      - AEGS_ConfigFile=/config/appsettings.json
+    networks:
+      - filestorage-net
+
+  api:
+    build:
+      context: ./api
+      dockerfile: Dockerfile
+    ports:
+      - "5057:5057"
+    environment:
+      - ASPNETCORE_HTTP_PORTS=5057
+      - DATABASE_CONNECTION_STRING=Host=postgres;Port=5432;Database=filestorage;Username=postgres;Password=postgres
+      - AZURE_STORAGE_CONNECTION_STRING=DefaultEndpointsProtocol=http;AccountName=devstoreaccount1;AccountKey=Eby8vdM02xNOcqFlqUwJPLlmEtlCDXJ1OUzFT50uSRZ6IFsuFq2UVErCz4I6tq/K1SZFPTOtr/KBHBeksoGMGw==;BlobEndpoint=http://azurite:10000/devstoreaccount1;
+      - AZURE_STORAGE_PUBLIC_HOST=127.0.0.1:10000
+      - REDIS_CONNECTION_STRING=redis:6379
+      - JWT_SECRET=eB/XkpZ7o2ohO26ARNia6iIWCzrfQa4QLGYauoyq4vk=
+      - SAS_EXPIRY_MINUTES=15
+    networks:
+      - filestorage-net
+    depends_on:
+      - postgres
+      - azurite
+      - redis
+
+volumes:
+  pgdata:
