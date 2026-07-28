@@ -9,3 +9,4 @@
 .env
 pgdata/
 event-grid/certs/
+**/*.abp*

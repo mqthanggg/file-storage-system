@@ -13,3 +13,7 @@ obj/
 *.sln.docstates
 .vs/
 .vscode/
+
+
+# ABP Studio
+**/.abpstudio/
