@@ -51,4 +51,15 @@ public class BlobStorageService : IBlobStorageService
         }
         return results;
     }
+
+    public async Task<Stream?> OpenReadStreamAsync(string containerName, string blobName)
+    {
+        var containerClient = _blobServiceClient.GetBlobContainerClient(containerName);
+        var blobClient = containerClient.GetBlobClient(blobName);
+        if (await blobClient.ExistsAsync())
+        {
+            return await blobClient.OpenReadAsync();
+        }
+        return null;
+    }
 }

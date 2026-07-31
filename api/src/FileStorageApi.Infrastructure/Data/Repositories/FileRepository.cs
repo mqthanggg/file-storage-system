@@ -30,6 +30,20 @@ public class FileRepository : IFileRepository
             .FirstOrDefaultAsync(f => f.ContainerId == containerId && f.BlobName == blobName);
     }
 
+    public async Task<List<FileItem>> GetByConflictGroupIdAsync(Guid containerId, Guid conflictGroupId)
+    {
+        var sql = @"
+            SELECT * FROM files
+            WHERE container_id = {0}
+              AND conflict_group_id = {1}
+            ORDER BY conflict_type ASC, id ASC
+            FOR UPDATE";
+
+        return await _context.Files
+            .FromSqlRaw(sql, containerId, conflictGroupId)
+            .ToListAsync();
+    }
+
     public async Task<List<FileItem>> GetChildFilesAsync(Guid containerId, Guid parentDirectoryId)
     {
         return await _context.Files

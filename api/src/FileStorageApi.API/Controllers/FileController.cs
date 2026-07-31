@@ -5,16 +5,20 @@ using FileStorageApi.Domain.Exceptions;
 using FileStorageApi.Domain.Interfaces;
 using Microsoft.AspNetCore.Mvc;
 
+using Microsoft.Extensions.Logging;
+
 namespace FileStorageApi.API.Controllers;
 
 [ApiController]
 public class FileController : ControllerBase
 {
     private readonly FileService _fileService;
+    private readonly ILogger<FileController> _logger;
 
-    public FileController(FileService fileService)
+    public FileController(FileService fileService, ILogger<FileController> logger)
     {
         _fileService = fileService;
+        _logger = logger;
     }
 
     [HttpPost("v1/api/files")]
@@ -24,6 +28,8 @@ public class FileController : ControllerBase
         PathValidator.ValidateName(request.FileName);
 
         var userId = GetUserId();
+        _logger.LogInformation("[API Server] 📤 File Upload SAS requested | UserId: {UserId} | Path: {Path} | FileName: {FileName}", userId, request.Path, request.FileName);
+
         var response = await _fileService.GetUploadUrlAsync(userId, request);
         return StatusCode(201, response);
     }
@@ -82,7 +88,15 @@ public class FileController : ControllerBase
         return Ok(new { message = "Files deleted successfully." });
     }
 
-    public record NotifyCreatedRequest(string BlobName, string? FileName, long SizeBytes, string? ContentType);
+    public record NotifyCreatedRequest(
+        string BlobName,
+        string? FileName,
+        long SizeBytes,
+        string? ContentType,
+        bool IsConflict = false,
+        Guid? ConflictGroupId = null,
+        string? ConflictType = null,
+        string? OriginalFileName = null);
 
     [HttpPost("v1/api/files/notify-created")]
     public async Task<IActionResult> NotifyCreated([FromBody] NotifyCreatedRequest request, [FromServices] CallbackService callbackService, [FromServices] IContainerRepository containerRepository)
@@ -99,10 +113,30 @@ public class FileController : ControllerBase
             request.BlobName,
             request.SizeBytes,
             request.ContentType ?? "application/octet-stream",
-            request.FileName
+            request.FileName,
+            request.IsConflict,
+            request.ConflictGroupId,
+            request.ConflictType,
+            request.OriginalFileName
         );
 
         return Ok(new { message = "File registered successfully." });
+    }
+
+    [HttpPost("v1/api/file/resolve-conflict")]
+    public async Task<IActionResult> ResolveConflict([FromBody] ResolveConflictRequest request)
+    {
+        var userId = GetUserId();
+        await _fileService.ResolveConflictAsync(userId, request);
+        return Ok(new { message = "Conflict resolved successfully." });
+    }
+
+    [HttpPost("v1/api/file/resolve-conflict-group")]
+    public async Task<IActionResult> ResolveConflictGroup([FromBody] ResolveConflictGroupRequest request)
+    {
+        var userId = GetUserId();
+        await _fileService.ResolveConflictGroupAsync(userId, request);
+        return Ok(new { message = "Conflict group resolved successfully." });
     }
 
     private Guid GetUserId()

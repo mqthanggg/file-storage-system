@@ -22,6 +22,43 @@ namespace FileStorageApi.Infrastructure.Migrations
 
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
 
+            modelBuilder.Entity("FileStorageApi.Domain.Entities.Block", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<string>("BlobBlockId")
+                        .IsRequired()
+                        .HasMaxLength(255)
+                        .HasColumnType("character varying(255)")
+                        .HasColumnName("blob_block_id");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at");
+
+                    b.Property<string>("Hash")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("hash");
+
+                    b.Property<long>("SizeBytes")
+                        .HasColumnType("bigint")
+                        .HasColumnName("size_bytes");
+
+                    b.HasKey("Id")
+                        .HasName("pk_blocks");
+
+                    b.HasIndex("Hash")
+                        .IsUnique()
+                        .HasDatabaseName("ix_blocks_hash");
+
+                    b.ToTable("blocks", (string)null);
+                });
+
             modelBuilder.Entity("FileStorageApi.Domain.Entities.Container", b =>
                 {
                     b.Property<Guid>("Id")
@@ -123,6 +160,29 @@ namespace FileStorageApi.Infrastructure.Migrations
                     b.ToTable("directories", (string)null);
                 });
 
+            modelBuilder.Entity("FileStorageApi.Domain.Entities.FileBlock", b =>
+                {
+                    b.Property<Guid>("FileId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("file_id");
+
+                    b.Property<Guid>("BlockId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("block_id");
+
+                    b.Property<int>("SequenceNumber")
+                        .HasColumnType("integer")
+                        .HasColumnName("sequence_number");
+
+                    b.HasKey("FileId", "BlockId", "SequenceNumber")
+                        .HasName("pk_file_blocks");
+
+                    b.HasIndex("BlockId")
+                        .HasDatabaseName("ix_file_blocks_block_id");
+
+                    b.ToTable("file_blocks", (string)null);
+                });
+
             modelBuilder.Entity("FileStorageApi.Domain.Entities.FileItem", b =>
                 {
                     b.Property<Guid>("Id")
@@ -135,6 +195,15 @@ namespace FileStorageApi.Infrastructure.Migrations
                         .HasMaxLength(4000)
                         .HasColumnType("character varying(4000)")
                         .HasColumnName("blob_name");
+
+                    b.Property<Guid?>("ConflictGroupId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("conflict_group_id");
+
+                    b.Property<string>("ConflictType")
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasColumnName("conflict_type");
 
                     b.Property<Guid>("ContainerId")
                         .HasColumnType("uuid")
@@ -155,6 +224,15 @@ namespace FileStorageApi.Infrastructure.Migrations
                         .HasMaxLength(255)
                         .HasColumnType("character varying(255)")
                         .HasColumnName("display_name");
+
+                    b.Property<bool>("IsConflict")
+                        .HasColumnType("boolean")
+                        .HasColumnName("is_conflict");
+
+                    b.Property<string>("OriginalFileName")
+                        .HasMaxLength(255)
+                        .HasColumnType("character varying(255)")
+                        .HasColumnName("original_file_name");
 
                     b.Property<Guid>("OwnerId")
                         .HasColumnType("uuid")
@@ -187,6 +265,9 @@ namespace FileStorageApi.Infrastructure.Migrations
                     b.HasKey("Id")
                         .HasName("pk_files");
 
+                    b.HasIndex("ConflictGroupId")
+                        .HasDatabaseName("ix_files_conflict_group_id");
+
                     b.HasIndex("OwnerId")
                         .HasDatabaseName("ix_files_owner_id");
 
@@ -202,6 +283,10 @@ namespace FileStorageApi.Infrastructure.Migrations
                     b.HasIndex("ContainerId", "ParentDirectoryId", "BlobName")
                         .IsUnique()
                         .HasDatabaseName("ix_files_container_id_parent_directory_id_blob_name");
+
+                    b.HasIndex("ContainerId", "Path", "DisplayName")
+                        .IsUnique()
+                        .HasDatabaseName("ix_files_container_id_path_display_name");
 
                     b.ToTable("files", (string)null);
                 });
@@ -279,6 +364,27 @@ namespace FileStorageApi.Infrastructure.Migrations
                     b.Navigation("ParentDirectory");
                 });
 
+            modelBuilder.Entity("FileStorageApi.Domain.Entities.FileBlock", b =>
+                {
+                    b.HasOne("FileStorageApi.Domain.Entities.Block", "Block")
+                        .WithMany("FileBlocks")
+                        .HasForeignKey("BlockId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("fk_file_blocks_blocks_block_id");
+
+                    b.HasOne("FileStorageApi.Domain.Entities.FileItem", "File")
+                        .WithMany("FileBlocks")
+                        .HasForeignKey("FileId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("fk_file_blocks_files_file_id");
+
+                    b.Navigation("Block");
+
+                    b.Navigation("File");
+                });
+
             modelBuilder.Entity("FileStorageApi.Domain.Entities.FileItem", b =>
                 {
                     b.HasOne("FileStorageApi.Domain.Entities.Container", "Container")
@@ -309,11 +415,21 @@ namespace FileStorageApi.Infrastructure.Migrations
                     b.Navigation("ParentDirectory");
                 });
 
+            modelBuilder.Entity("FileStorageApi.Domain.Entities.Block", b =>
+                {
+                    b.Navigation("FileBlocks");
+                });
+
             modelBuilder.Entity("FileStorageApi.Domain.Entities.DirectoryItem", b =>
                 {
                     b.Navigation("Files");
 
                     b.Navigation("SubDirectories");
+                });
+
+            modelBuilder.Entity("FileStorageApi.Domain.Entities.FileItem", b =>
+                {
+                    b.Navigation("FileBlocks");
                 });
 #pragma warning restore 612, 618
         }

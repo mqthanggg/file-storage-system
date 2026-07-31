@@ -12,12 +12,26 @@ public record DirectoryListingResponse(
 );
 
 public record DirectoryListingItem(
-    string Type,        // "file" or "directory"
+    string Type,
+    Guid? Id,
+    string? Name,
+    string? Path,
+    long? SizeBytes,
+    string? ContentType,
+    int? Version,
+    DateTime? UpdatedAt,
+    bool IsConflict = false,
+    Guid? ConflictGroupId = null,
+    string? OriginalFileName = null,
+    ConflictVersionItem? LocalVersion = null,
+    ConflictVersionItem? CloudVersion = null
+);
+
+public record ConflictVersionItem(
     Guid Id,
     string Name,
-    string Path,        // Full path for navigation (e.g. "/photos/vacation")
-    long? SizeBytes,    // null for directories
-    string? ContentType,// null for directories
+    long SizeBytes,
+    string ContentType,
     int Version,
     DateTime UpdatedAt
 );

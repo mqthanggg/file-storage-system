@@ -49,5 +49,30 @@ services:
       - azurite
       - redis
 
+  sync-client:
+    build:
+      context: ./sync-client
+      dockerfile: Dockerfile
+    environment:
+      - API_BASE_URL=http://api:5057
+    volumes:
+      - sync-client-data:/app
+    networks:
+      - filestorage-net
+    depends_on:
+      - api
+
+  # ui:
+  #   image: nginx:alpine
+  #   ports:
+  #     - "8080:80"
+  #   volumes:
+  #     - ./ui:/usr/share/nginx/html:ro
+  #   networks:
+  #     - filestorage-net
+  #   depends_on:
+  #     - api
+
 volumes:
   pgdata:
+  sync-client-data:

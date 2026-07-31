@@ -114,7 +114,8 @@ public class DirectoryService
             ));
         }
 
-        foreach (var f in files)
+        var normalFiles = files.Where(f => !f.IsConflict || f.ConflictGroupId == null);
+        foreach (var f in normalFiles)
         {
             children.Add(new DirectoryListingItem(
                 Type: "file",
@@ -124,7 +125,36 @@ public class DirectoryService
                 SizeBytes: f.SizeBytes,
                 ContentType: f.ContentType,
                 Version: f.Version,
-                UpdatedAt: f.UpdatedAt
+                UpdatedAt: f.UpdatedAt,
+                IsConflict: false
+            ));
+        }
+
+        var conflictGroups = files
+            .Where(f => f.IsConflict && f.ConflictGroupId != null)
+            .GroupBy(f => f.ConflictGroupId!.Value);
+
+        foreach (var group in conflictGroups)
+        {
+            var first = group.First();
+            var originalName = first.OriginalFileName ?? ExtractOriginalName(first.DisplayName);
+            var local = group.FirstOrDefault(f => string.Equals(f.ConflictType, "LOCAL", StringComparison.OrdinalIgnoreCase));
+            var cloud = group.FirstOrDefault(f => string.Equals(f.ConflictType, "CLOUD", StringComparison.OrdinalIgnoreCase));
+
+            children.Add(new DirectoryListingItem(
+                Type: "conflict_pair",
+                Id: null,
+                Name: originalName,
+                Path: dir.Path,
+                SizeBytes: null,
+                ContentType: null,
+                Version: null,
+                UpdatedAt: group.Max(f => f.UpdatedAt),
+                IsConflict: true,
+                ConflictGroupId: group.Key,
+                OriginalFileName: originalName,
+                LocalVersion: local == null ? null : new ConflictVersionItem(local.Id, local.DisplayName, local.SizeBytes, local.ContentType, local.Version, local.UpdatedAt),
+                CloudVersion: cloud == null ? null : new ConflictVersionItem(cloud.Id, cloud.DisplayName, cloud.SizeBytes, cloud.ContentType, cloud.Version, cloud.UpdatedAt)
             ));
         }
 
@@ -307,5 +337,16 @@ public class DirectoryService
         var lastSlash = normalized.LastIndexOf('/');
         if (lastSlash <= 0) return "/";
         return normalized.Substring(0, lastSlash);
+    }
+
+    private static string ExtractOriginalName(string displayName)
+    {
+        var extension = Path.GetExtension(displayName);
+        var stem = Path.GetFileNameWithoutExtension(displayName);
+        var markerIndex = stem.IndexOf(" (Conflict ", StringComparison.OrdinalIgnoreCase);
+
+        return markerIndex > 0
+            ? stem[..markerIndex] + extension
+            : displayName;
     }
 }

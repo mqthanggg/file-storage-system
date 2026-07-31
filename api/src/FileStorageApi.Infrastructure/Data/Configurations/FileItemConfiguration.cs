@@ -44,6 +44,17 @@ public class FileItemConfiguration : IEntityTypeConfiguration<FileItem>
             .IsRequired()
             .HasDefaultValue(1);
 
+        builder.Property(f => f.ConflictGroupId)
+            .IsRequired(false);
+
+        builder.Property(f => f.ConflictType)
+            .HasMaxLength(20)
+            .IsRequired(false);
+
+        builder.Property(f => f.OriginalFileName)
+            .HasMaxLength(255)
+            .IsRequired(false);
+
         builder.Property(f => f.CreatedAt)
             .IsRequired();
 
@@ -63,6 +74,8 @@ public class FileItemConfiguration : IEntityTypeConfiguration<FileItem>
 
         // Index on BlobName for Event Grid callbacks
         builder.HasIndex(f => new { f.ContainerId, f.BlobName });
+
+        builder.HasIndex(f => f.ConflictGroupId);
 
         // Navigation relationships
         builder.HasOne(f => f.Container)

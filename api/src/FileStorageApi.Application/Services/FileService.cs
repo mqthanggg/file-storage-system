@@ -1,3 +1,4 @@
+using FileStorageApi.Application.DTOs.Block;
 using FileStorageApi.Application.DTOs.File;
 using FileStorageApi.Application.Interfaces;
 using FileStorageApi.Domain.Entities;
@@ -11,6 +12,7 @@ public class FileService
     private readonly IContainerRepository _containerRepository;
     private readonly IDirectoryRepository _directoryRepository;
     private readonly IFileRepository _fileRepository;
+    private readonly IBlockRepository _blockRepository;
     private readonly IBlobStorageService _blobStorageService;
     private readonly ISasTokenService _sasTokenService;
     private readonly IExtensionService _extensionService;
@@ -21,6 +23,7 @@ public class FileService
         IContainerRepository containerRepository,
         IDirectoryRepository directoryRepository,
         IFileRepository fileRepository,
+        IBlockRepository blockRepository,
         IBlobStorageService blobStorageService,
         ISasTokenService sasTokenService,
         IExtensionService extensionService,
@@ -30,6 +33,7 @@ public class FileService
         _containerRepository = containerRepository;
         _directoryRepository = directoryRepository;
         _fileRepository = fileRepository;
+        _blockRepository = blockRepository;
         _blobStorageService = blobStorageService;
         _sasTokenService = sasTokenService;
         _extensionService = extensionService;
@@ -237,6 +241,219 @@ public class FileService
         }
     }
 
+    public async Task<CheckBlocksResponse> CheckBlocksAsync(Guid userId, CheckBlocksRequest request)
+    {
+        var existingMap = await _blockRepository.GetExistingHashesAsync(request.Hashes);
+
+        var missingHashes = new List<string>();
+        var existingBlockIds = new Dictionary<string, string>();
+
+        foreach (var hash in request.Hashes)
+        {
+            if (existingMap.TryGetValue(hash, out var blockId))
+            {
+                existingBlockIds[hash] = blockId;
+            }
+            else
+            {
+                missingHashes.Add(hash);
+            }
+        }
+
+        return new CheckBlocksResponse(missingHashes, existingBlockIds);
+    }
+
+    public async Task<List<string>> GetFileBlockHashesAsync(Guid userId, string path)
+    {
+        var container = await GetUserContainerAsync(userId);
+        var cleanPath = path.StartsWith('/') ? path.Substring(1) : path;
+
+        var lastSlash = cleanPath.LastIndexOf('/');
+        string dirPath = lastSlash >= 0 ? "/" + cleanPath.Substring(0, lastSlash) : "/";
+        string fileName = lastSlash >= 0 ? cleanPath.Substring(lastSlash + 1) : cleanPath;
+
+        var file = await _fileRepository.GetByPathAndNameAsync(container.Id, dirPath, fileName);
+        if (file == null)
+        {
+            return new List<string>();
+        }
+
+        var blockHashes = await _blockRepository.GetFileBlockHashesAsync(file.Id);
+        if (blockHashes.Count == 0 && file.SizeBytes > 0)
+        {
+            blockHashes = await IndexLegacyFileBlocksAsync(container.ContainerName, file);
+        }
+
+        return blockHashes;
+    }
+
+    private async Task<List<string>> IndexLegacyFileBlocksAsync(string containerName, FileItem file)
+    {
+        try
+        {
+            using var stream = await _blobStorageService.OpenReadStreamAsync(containerName, file.BlobName);
+            if (stream == null)
+            {
+                return new List<string>();
+            }
+
+            using var memoryStream = new MemoryStream();
+            await stream.CopyToAsync(memoryStream);
+            byte[] bytes = memoryStream.ToArray();
+
+            var chunks = FileStorageApi.Application.Common.FastCdcEngine.ChunkBuffer(bytes);
+            var blockHashes = new List<string>();
+            var newBlocks = new List<Block>();
+            var fileBlocks = new List<FileBlock>();
+
+            for (int seq = 0; seq < chunks.Count; seq++)
+            {
+                var c = chunks[seq];
+                string hashHex = c.HashHex;
+                string base64BlockId = Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(hashHex.Substring(0, 32)));
+                blockHashes.Add(hashHex);
+
+                var existingMap = await _blockRepository.GetBlocksByHashesAsync(new List<string> { hashHex });
+                Block block;
+                if (existingMap.TryGetValue(hashHex, out var existingBlock))
+                {
+                    block = existingBlock;
+                }
+                else
+                {
+                    block = new Block
+                    {
+                        Id = Guid.CreateVersion7(),
+                        Hash = hashHex,
+                        SizeBytes = c.Size,
+                        BlobBlockId = base64BlockId,
+                        CreatedAt = DateTime.UtcNow
+                    };
+                    newBlocks.Add(block);
+                }
+
+                fileBlocks.Add(new FileBlock
+                {
+                    FileId = file.Id,
+                    BlockId = block.Id,
+                    SequenceNumber = seq
+                });
+            }
+
+            await _unitOfWork.BeginTransactionAsync();
+            try
+            {
+                if (newBlocks.Count > 0)
+                {
+                    await _blockRepository.AddBlocksAsync(newBlocks);
+                }
+                await _blockRepository.AddFileBlocksAsync(fileBlocks);
+                await _unitOfWork.CommitAsync();
+            }
+            catch
+            {
+                await _unitOfWork.RollbackAsync();
+            }
+
+            return blockHashes;
+        }
+        catch
+        {
+            return new List<string>();
+        }
+    }
+
+    public async Task RegisterFileBlocksAsync(Guid userId, RegisterFileBlocksRequest request)
+    {
+        var container = await GetUserContainerAsync(userId);
+
+        FileItem? file = null;
+        if (!string.IsNullOrWhiteSpace(request.BlobName))
+        {
+            file = await _fileRepository.GetByBlobNameAsync(container.Id, request.BlobName);
+        }
+
+        // Older clients and uploads that were registered through the
+        // display-path flow may not have a usable blob name yet. Resolve the
+        // same file by path/name as a safe fallback within this user's
+        // container.
+        if (file == null && !string.IsNullOrWhiteSpace(request.Path) && !string.IsNullOrWhiteSpace(request.FileName))
+        {
+            var candidatePath = request.Path.Trim();
+            var candidateName = request.FileName.Trim();
+            var normalizedPath = candidatePath.TrimEnd('/');
+            var lastSlash = normalizedPath.LastIndexOf('/');
+
+            if (lastSlash >= 0 && string.Equals(normalizedPath[(lastSlash + 1)..], candidateName, StringComparison.Ordinal))
+            {
+                candidatePath = lastSlash == 0 ? "/" : normalizedPath[..lastSlash];
+            }
+
+            if (!candidatePath.StartsWith('/'))
+            {
+                candidatePath = "/" + candidatePath;
+            }
+
+            file = await _fileRepository.GetByPathAndNameAsync(container.Id, candidatePath, candidateName);
+        }
+
+        if (file == null)
+        {
+            throw new NotFoundException($"File with blob name '{request.BlobName}' or path/name '{request.Path}/{request.FileName}' not found.");
+        }
+
+        await _unitOfWork.BeginTransactionAsync();
+        try
+        {
+            var existingBlocksMap = await _blockRepository.GetBlocksByHashesAsync(request.Blocks.Select(b => b.Hash).ToList());
+
+            var newBlocks = new List<Block>();
+            var fileBlocks = new List<FileBlock>();
+
+            foreach (var item in request.Blocks)
+            {
+                Block block;
+                if (existingBlocksMap.TryGetValue(item.Hash, out var existingBlock))
+                {
+                    block = existingBlock;
+                }
+                else
+                {
+                    block = new Block
+                    {
+                        Id = Guid.CreateVersion7(),
+                        Hash = item.Hash,
+                        SizeBytes = item.SizeBytes,
+                        BlobBlockId = item.BlobBlockId,
+                        CreatedAt = DateTime.UtcNow
+                    };
+                    newBlocks.Add(block);
+                }
+
+                fileBlocks.Add(new FileBlock
+                {
+                    FileId = file.Id,
+                    BlockId = block.Id,
+                    SequenceNumber = item.SequenceNumber
+                });
+            }
+
+            if (newBlocks.Count > 0)
+            {
+                await _blockRepository.AddBlocksAsync(newBlocks);
+            }
+
+            await _blockRepository.DeleteFileBlocksAsync(file.Id);
+            await _blockRepository.AddFileBlocksAsync(fileBlocks);
+            await _unitOfWork.CommitAsync();
+        }
+        catch
+        {
+            await _unitOfWork.RollbackAsync();
+            throw;
+        }
+    }
+
     private async Task<Container> GetUserContainerAsync(Guid userId)
     {
         var container = await _containerRepository.GetByUserIdAsync(userId);
@@ -292,5 +509,161 @@ public class FileService
         var normalized = path.TrimEnd('/');
         var lastSlash = normalized.LastIndexOf('/');
         return lastSlash < 0 ? normalized : normalized.Substring(lastSlash + 1);
+    }
+
+    public async Task ResolveConflictAsync(Guid userId, ResolveConflictRequest request)
+    {
+        var container = await GetUserContainerAsync(userId);
+        var conflictFile = await _fileRepository.GetByIdAsync(request.ConflictFileId);
+        if (conflictFile == null || conflictFile.ContainerId != container.Id)
+        {
+            throw new NotFoundException("Conflict file not found.");
+        }
+
+        await _unitOfWork.BeginTransactionAsync();
+        try
+        {
+            if (string.Equals(request.Action, "KeepConflict", StringComparison.OrdinalIgnoreCase))
+            {
+                int conflictIdx = conflictFile.DisplayName.IndexOf(" (Conflict ");
+                string origName = conflictIdx > 0 ? conflictFile.DisplayName.Substring(0, conflictIdx) + Path.GetExtension(conflictFile.DisplayName) : conflictFile.DisplayName;
+
+                var origFile = await _fileRepository.GetByPathAndNameAsync(container.Id, conflictFile.Path, origName);
+                if (origFile != null)
+                {
+                    origFile.BlobName = conflictFile.BlobName;
+                    origFile.SizeBytes = conflictFile.SizeBytes;
+                    origFile.Version += 1;
+                    origFile.UpdatedAt = DateTime.UtcNow;
+                    await _fileRepository.UpdateAsync(origFile);
+                }
+
+                await _fileRepository.DeleteAsync(conflictFile);
+            }
+            else if (string.Equals(request.Action, "KeepPrimary", StringComparison.OrdinalIgnoreCase))
+            {
+                await _blobStorageService.DeleteBlobAsync(container.ContainerName, conflictFile.BlobName);
+                await _fileRepository.DeleteAsync(conflictFile);
+            }
+            else if (string.Equals(request.Action, "KeepBoth", StringComparison.OrdinalIgnoreCase))
+            {
+                conflictFile.IsConflict = false;
+                conflictFile.UpdatedAt = DateTime.UtcNow;
+                await _fileRepository.UpdateAsync(conflictFile);
+            }
+
+            await _unitOfWork.CommitAsync();
+            await _cacheService.InvalidateDirectoryAsync(container.Id, conflictFile.ParentDirectoryId);
+        }
+        catch
+        {
+            await _unitOfWork.RollbackAsync();
+            throw;
+        }
+    }
+
+    public async Task ResolveConflictGroupAsync(Guid userId, ResolveConflictGroupRequest request)
+    {
+        if (!string.Equals(request.AcceptedVersion, "LOCAL", StringComparison.OrdinalIgnoreCase)
+            && !string.Equals(request.AcceptedVersion, "CLOUD", StringComparison.OrdinalIgnoreCase)
+            && !string.Equals(request.AcceptedVersion, "BOTH", StringComparison.OrdinalIgnoreCase))
+        {
+            throw new ValidationException("AcceptedVersion must be LOCAL, CLOUD, or BOTH.");
+        }
+
+        var container = await GetUserContainerAsync(userId);
+        await _unitOfWork.BeginTransactionAsync();
+        try
+        {
+            var conflictFiles = await _fileRepository.GetByConflictGroupIdAsync(container.Id, request.ConflictGroupId);
+            if (conflictFiles.Count == 0)
+            {
+                throw new NotFoundException("Conflict group not found.");
+            }
+
+            if (string.Equals(request.AcceptedVersion, "BOTH", StringComparison.OrdinalIgnoreCase))
+            {
+                foreach (var file in conflictFiles)
+                {
+                    file.IsConflict = false;
+                    file.ConflictGroupId = null;
+                    file.ConflictType = null;
+                    file.OriginalFileName = null;
+                    file.UpdatedAt = DateTime.UtcNow;
+                    await _fileRepository.UpdateAsync(file);
+                }
+            }
+            else
+            {
+                // Prefer the explicit metadata, but retain compatibility with
+                // conflict rows created before ConflictType was persisted.
+                var accepted = conflictFiles.FirstOrDefault(f =>
+                    string.Equals(f.ConflictType, request.AcceptedVersion, StringComparison.OrdinalIgnoreCase))
+                    ?? conflictFiles.FirstOrDefault(f =>
+                        f.DisplayName.Contains($"Conflict {request.AcceptedVersion}", StringComparison.OrdinalIgnoreCase))
+                    ?? conflictFiles.First();
+
+                var originalName = accepted.OriginalFileName ?? ExtractOriginalName(accepted.DisplayName);
+
+                // The original cloud file remains in the database while the
+                // two conflict copies are uploaded. It occupies the unique
+                // (container, path, display_name) key, so it must be removed
+                // before the accepted conflict copy can be promoted.
+                var existingPrimary = await _fileRepository.GetWithLockAsync(container.Id, accepted.Path, originalName);
+                var rejectedFiles = conflictFiles
+                    .Where(f => f.Id != accepted.Id)
+                    .ToList();
+
+                if (existingPrimary != null
+                    && existingPrimary.Id != accepted.Id
+                    && rejectedFiles.All(f => f.Id != existingPrimary.Id))
+                {
+                    rejectedFiles.Add(existingPrimary);
+                }
+
+                foreach (var rejected in rejectedFiles)
+                {
+                    if (!string.IsNullOrWhiteSpace(rejected.BlobName))
+                    {
+                        await _blobStorageService.DeleteBlobAsync(container.ContainerName, rejected.BlobName);
+                    }
+                    await _fileRepository.DeleteAsync(rejected);
+                }
+
+                // Flush the deletes inside the active transaction before
+                // changing the accepted row's unique display name. This
+                // prevents PostgreSQL from reporting a transient 409 unique
+                // constraint violation during the promotion.
+                await _unitOfWork.SaveChangesAsync();
+
+                accepted.DisplayName = originalName;
+                accepted.IsConflict = false;
+                accepted.ConflictGroupId = null;
+                accepted.ConflictType = null;
+                accepted.OriginalFileName = null;
+                accepted.Version += 1;
+                accepted.UpdatedAt = DateTime.UtcNow;
+                await _fileRepository.UpdateAsync(accepted);
+            }
+
+            await _unitOfWork.CommitAsync();
+            await _cacheService.InvalidateDirectoryAsync(container.Id, conflictFiles.First().ParentDirectoryId);
+        }
+        catch
+        {
+            await _unitOfWork.RollbackAsync();
+            throw;
+        }
+    }
+
+    private static string ExtractOriginalName(string displayName)
+    {
+        var extension = Path.GetExtension(displayName);
+        var stem = Path.GetFileNameWithoutExtension(displayName);
+        var markerIndex = stem.IndexOf(" (Conflict ", StringComparison.OrdinalIgnoreCase);
+
+        return markerIndex > 0
+            ? stem[..markerIndex] + extension
+            : displayName;
     }
 }

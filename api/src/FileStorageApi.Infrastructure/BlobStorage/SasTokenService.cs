@@ -1,3 +1,4 @@
+using System.Text;
 using Azure.Storage.Blobs;
 using Azure.Storage.Sas;
 using FileStorageApi.Application.Interfaces;
@@ -52,8 +53,9 @@ public class SasTokenService : ISasTokenService
 
         if (!string.IsNullOrWhiteSpace(contentDispositionFileName))
         {
+            var asciiName = SanitizeAsciiFilename(contentDispositionFileName);
             var encodedFileName = Uri.EscapeDataString(contentDispositionFileName);
-            sasBuilder.ContentDisposition = $"attachment; filename=\"{contentDispositionFileName}\"; filename*=UTF-8''{encodedFileName}";
+            sasBuilder.ContentDisposition = $"attachment; filename=\"{asciiName}\"; filename*=UTF-8''{encodedFileName}";
         }
 
         SetBlobPermissions(sasBuilder, permissions);
@@ -100,5 +102,22 @@ public class SasTokenService : ISasTokenService
             blobPermissions |= BlobSasPermissions.Delete;
 
         builder.SetPermissions(blobPermissions);
+    }
+
+    private static string SanitizeAsciiFilename(string fileName)
+    {
+        var ascii = new StringBuilder();
+        foreach (char c in fileName)
+        {
+            if (c <= 127 && c >= 32 && c != '"' && c != '\\')
+            {
+                ascii.Append(c);
+            }
+            else
+            {
+                ascii.Append('_');
+            }
+        }
+        return ascii.ToString();
     }
 }

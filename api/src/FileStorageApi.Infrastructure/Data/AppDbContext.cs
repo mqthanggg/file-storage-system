@@ -13,6 +13,8 @@ public class AppDbContext : DbContext
     public DbSet<Container> Containers { get; set; } = null!;
     public DbSet<DirectoryItem> Directories { get; set; } = null!;
     public DbSet<FileItem> Files { get; set; } = null!;
+    public DbSet<Block> Blocks { get; set; } = null!;
+    public DbSet<FileBlock> FileBlocks { get; set; } = null!;
 
     protected override void OnConfiguring(DbContextOptionsBuilder optionsBuilder)
     {

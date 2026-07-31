@@ -9,6 +9,7 @@ public class CallbackService
     private readonly IContainerRepository _containerRepository;
     private readonly IDirectoryRepository _directoryRepository;
     private readonly IFileRepository _fileRepository;
+    private readonly IBlockRepository _blockRepository;
     private readonly ICacheService _cacheService;
     private readonly IUnitOfWork _unitOfWork;
 
@@ -16,17 +17,28 @@ public class CallbackService
         IContainerRepository containerRepository,
         IDirectoryRepository directoryRepository,
         IFileRepository fileRepository,
+        IBlockRepository blockRepository,
         ICacheService cacheService,
         IUnitOfWork unitOfWork)
     {
         _containerRepository = containerRepository;
         _directoryRepository = directoryRepository;
         _fileRepository = fileRepository;
+        _blockRepository = blockRepository;
         _cacheService = cacheService;
         _unitOfWork = unitOfWork;
     }
 
-    public async Task ProcessBlobCreatedAsync(string containerName, string blobName, long sizeBytes, string contentType, string? fileName = null)
+    public async Task ProcessBlobCreatedAsync(
+        string containerName,
+        string blobName,
+        long sizeBytes,
+        string contentType,
+        string? fileName = null,
+        bool isConflict = false,
+        Guid? conflictGroupId = null,
+        string? conflictType = null,
+        string? originalFileName = null)
     {
         // 1. Resolve container by name
         var container = await ResolveContainerByNameAsync(containerName);
@@ -72,6 +84,13 @@ public class CallbackService
 
         if (existing != null)
         {
+            // BlobCreated can represent a monolithic rewrite or an upload
+            // whose block sequence has not been registered yet. The old
+            // sequence is no longer authoritative; remove it so the next
+            // block-hash query re-indexes the current blob if registration
+            // does not subsequently replace it.
+            await _blockRepository.DeleteFileBlocksAsync(existing.Id);
+
             existing.SizeBytes = sizeBytes;
             if (!string.IsNullOrWhiteSpace(contentType))
             {
@@ -83,6 +102,14 @@ public class CallbackService
             }
             existing.UpdatedAt = DateTime.UtcNow;
             existing.Version += 1;
+
+            if (isConflict || conflictGroupId != null)
+            {
+                existing.IsConflict = isConflict;
+                existing.ConflictGroupId = conflictGroupId;
+                existing.ConflictType = conflictType;
+                existing.OriginalFileName = originalFileName;
+            }
 
             await _fileRepository.UpdateAsync(existing);
         }
@@ -100,6 +127,10 @@ public class CallbackService
                 SizeBytes = sizeBytes,
                 ContentType = string.IsNullOrWhiteSpace(contentType) ? "application/octet-stream" : contentType,
                 Version = 1,
+                IsConflict = isConflict,
+                ConflictGroupId = conflictGroupId,
+                ConflictType = conflictType,
+                OriginalFileName = originalFileName,
                 CreatedAt = DateTime.UtcNow,
                 UpdatedAt = DateTime.UtcNow
             };
